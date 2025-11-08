@@ -1,0 +1,132 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from keras.datasets import mnist
+from keras.layers import Input, Dense, Conv2D, MaxPooling2D, UpSampling2D, Flatten, Reshape, LSTM, RepeatVector, TimeDistributed
+from keras.models import Model
+from keras import regularizers
+from tensorflow.keras import layers
+from tensorflow.keras import backend as K
+from keras.layers import GaussianNoise
+
+# Load MNIST dataset
+(x_train,_), (x_test,_) = mnist.load_data()
+
+# Normalize data
+x_train = x_train.astype('float32') / 255
+x_test = x_test.astype('float32') / 255
+
+# Flatten data for fully connected models
+x_train_fc = x_train.reshape((len(x_train), np.prod(x_train.shape[1:])))
+x_test_fc = x_test.reshape((len(x_test), np.prod(x_test.shape[1:])))
+input_shape = (28, 28, 1)
+
+ 
+
+# Fully Connected Autoencoder
+input_fc = Input(shape=(784,))
+encoded_fc = Dense(32, activation='relu')(input_fc)
+decoded_fc = Dense(784, activation='sigmoid')(encoded_fc)
+autoencoder_fc = Model(input_fc, decoded_fc)
+
+# Sparse Autoencoder
+input_sparse = Input(shape=(784,))
+encoded_sparse = Dense(32, activation='relu', activity_regularizer=regularizers.l1(10e-5))(input_sparse)
+decoded_sparse = Dense(784, activation='sigmoid')(encoded_sparse)
+autoencoder_sparse = Model(input_sparse, decoded_sparse)
+
+# Recurrent Autoencoder
+input_rnn = Input(shape=(28, 28))
+encoded_rnn = LSTM(32)(input_rnn)
+decoded_rnn = RepeatVector(28)(encoded_rnn)
+decoded_rnn = LSTM(32, return_sequences=True)(decoded_rnn)
+decoded_rnn = TimeDistributed(Dense(28, activation='sigmoid'))(decoded_rnn)
+autoencoder_rnn = Model(input_rnn, decoded_rnn)
+
+# Variational Autoencoder
+input_vae = Input(shape=(784,))
+encoded_vae = Dense(256, activation='relu')(input_vae)
+z_mean = Dense(2)(encoded_vae)
+z_log_var = Dense(2)(encoded_vae)
+
+# Sampling function
+def sampling(args):
+    z_mean, z_log_var = args
+    epsilon = K.random_normal(shape=(K.shape(z_mean)[0], 2))
+    return z_mean + K.exp(0.5 * z_log_var) * epsilon
+
+z = layers.Lambda(sampling)([z_mean, z_log_var])
+decoded_vae = Dense(784, activation='sigmoid')(z)
+autoencoder_vae = Model(input_vae, decoded_vae)
+
+# Convolutional Autoencoder
+input_cnn = Input(shape=input_shape)
+x_cnn = Conv2D(16, (3, 3), activation='relu', padding='same')(input_cnn)
+x_cnn = MaxPooling2D((2, 2), padding='same')(x_cnn)
+x_cnn = Conv2D(8, (3, 3), activation='relu', padding='same')(x_cnn)
+x_cnn = MaxPooling2D((2, 2), padding='same')(x_cnn)
+x_cnn = Conv2D(8, (3, 3), activation='relu', padding='same')(x_cnn)
+encoded_cnn = MaxPooling2D((2, 2), padding='same')(x_cnn)
+
+x_cnn = Conv2D(8, (3, 3), activation='relu', padding='same')(encoded_cnn)
+x_cnn = UpSampling2D((2, 2))(x_cnn)
+x_cnn = Conv2D(8, (3, 3), activation='relu', padding='same')(x_cnn)
+x_cnn = UpSampling2D((2, 2))(x_cnn)
+x_cnn = Conv2D(16, (3, 3), activation='relu')(x_cnn)
+x_cnn = UpSampling2D((2, 2))(x_cnn)
+decoded_cnn = Conv2D(1, (3, 3), activation='sigmoid', padding='same')(x_cnn)
+autoencoder_cnn = Model(input_cnn, decoded_cnn)
+
+
+# Denoising Autoencoder
+input_dae = Input(shape=(784,))
+noisy_input = GaussianNoise(0.2)(input_dae)
+encoded_dae = Dense(64, activation='relu')(noisy_input)
+decoded_dae = Dense(784, activation='sigmoid')(encoded_dae)
+autoencoder_dae = Model(input_dae, decoded_dae)
+
+# Prepare noisy data
+noise_factor = 0.5
+x_train_noisy = x_train_fc + noise_factor * np.random.normal(loc=0.0, scale=1.0, size=x_train_fc.shape)
+x_test_noisy = x_test_fc + noise_factor * np.random.normal(loc=0.0, scale=1.0, size=x_test_fc.shape)
+x_train_noisy = np.clip(x_train_noisy, 0., 1.)
+x_test_noisy = np.clip(x_test_noisy, 0., 1.)
+
+# Contractive Autoencoder
+lambda_contractive = 1e-4
+input_cae = Input(shape=(784,))
+encoded_cae = Dense(64, activation='relu', activity_regularizer=regularizers.l2(lambda_contractive))(input_cae)
+decoded_cae = Dense(784, activation='sigmoid')(encoded_cae)
+autoencoder_cae = Model(input_cae, decoded_cae)
+
+autoencoder_fc.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_cnn.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_sparse.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_rnn.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_vae.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_dae.compile(optimizer='adam', loss='binary_crossentropy')
+autoencoder_cae.compile(optimizer='adam', loss='binary_crossentropy')
+
+
+# Pick a test image
+x = x_test[0]
+
+# Predictions
+x_fc_pred = autoencoder_fc.predict(np.expand_dims(x.flatten(), axis=0)).reshape(28, 28)
+x_cnn_pred = autoencoder_cnn.predict(np.expand_dims(x.reshape(28,28,1), axis=0)).reshape(28, 28)
+x_sparse_pred = autoencoder_sparse.predict(np.expand_dims(x.flatten(), axis=0)).reshape(28, 28)
+x_rnn_pred = autoencoder_rnn.predict(np.expand_dims(x, axis=0)).reshape(28, 28)
+x_vae_pred = autoencoder_vae.predict(np.expand_dims(x.flatten(), axis=0)).reshape(28, 28)
+x_dae_pred = autoencoder_dae.predict(np.expand_dims(x.flatten(), axis=0)).reshape(28, 28)
+x_cae_pred = autoencoder_cae.predict(np.expand_dims(x.flatten(), axis=0)).reshape(28, 28)
+
+# Plot results
+fig, axs = plt.subplots(1, 8, figsize=(22, 3))
+axs[0].imshow(x, cmap='gray'); axs[0].set_title('Original')
+axs[1].imshow(x_fc_pred, cmap='gray'); axs[1].set_title('Fully Connected AE')
+axs[2].imshow(x_cnn_pred, cmap='gray'); axs[2].set_title('Convolutional AE')
+axs[3].imshow(x_sparse_pred, cmap='gray'); axs[3].set_title('Sparse AE')
+axs[4].imshow(x_rnn_pred, cmap='gray'); axs[4].set_title('Recurrent AE')
+axs[5].imshow(x_vae_pred, cmap='gray'); axs[5].set_title('Variational AE')
+axs[6].imshow(x_dae_pred, cmap='gray'); axs[6].set_title('Denoising AE')
+axs[7].imshow(x_cae_pred, cmap='gray'); axs[7].set_title('Contractive AE')
+plt.show()
